@@ -1,0 +1,47 @@
+{
+  "version": "1.0",
+  "startingPose": null,
+  "command": {
+    "type": "sequential",
+    "data": {
+      "commands": [
+        {
+          "type": "path",
+          "data": {
+            "pathName": "ToShoot1"
+          }
+        },
+        {
+          "type": "named",
+          "data": {
+            "name": "Shoot"
+          }
+        },
+        {
+          "type": "path",
+          "data": {
+            "pathName": "ToCollect"
+          }
+        },
+        {
+          "type": "named",
+          "data": {
+            "name": "LLCollect"
+          }
+        },
+        {
+          "type": "path",
+          "data": {
+            "pathName": "ToShoot1"
+          }
+        },
+        {
+          "type": "named",
+          "data": {
+            "name": "Shoot"
+          }
+        }
+      ]
+    }
+  }
+}

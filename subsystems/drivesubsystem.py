@@ -16,7 +16,9 @@ from wpimath.kinematics import (
     ChassisSpeeds,
     SwerveModuleState,
     SwerveDrive4Kinematics,
-    SwerveDrive4Odometry,
+    # ─── ADDED: Phase 2 — upgraded from SwerveDrive4Odometry for vision fusion ─
+    SwerveDrive4PoseEstimator,
+    # ─────────────────────────────────────────────────────────────────────────
 )
 
 from constants import DriveConstants
@@ -65,8 +67,10 @@ class DriveSubsystem(Subsystem):
         self.rotLimiter = SlewRateLimiter(DriveConstants.kRotationalSlewRate)
         self.prevTime = wpilib.Timer.getFPGATimestamp()
 
-        # Odometry class for tracking robot pose
-        self.odometry = SwerveDrive4Odometry(
+        # ─── ADDED: Phase 2 — SwerveDrive4PoseEstimator replaces SwerveDrive4Odometry.
+        # API is identical (update/getPose/resetPosition all work the same way).
+        # Adds addVisionMeasurement() for Limelight pose fusion.
+        self.odometry = SwerveDrive4PoseEstimator(
             DriveConstants.kDriveKinematics,
             Rotation2d.fromDegrees(self.gyro.getAngle()),
             (
@@ -75,7 +79,54 @@ class DriveSubsystem(Subsystem):
                 self.rearLeft.getPosition(),
                 self.rearRight.getPosition(),
             ),
+            Pose2d(),
         )
+
+        # Late-bound Limelight reference; set from RobotContainer after construction.
+        self._limelight = None
+        # ─────────────────────────────────────────────────────────────────────
+
+        # ─── ADDED: Phase 2 — configure PathPlanner AutoBuilder ──────────────
+        from pathplannerlib.auto import AutoBuilder
+        from pathplannerlib.config import (
+            HolonomicPathFollowerConfig,
+            PIDConstants,
+            ReplanningConfig,
+        )
+        from constants import PathPlannerConstants
+
+        AutoBuilder.configureHolonomic(
+            self.getPose,
+            self.resetOdometry,
+            self.getChassisSpeeds,
+            self.driveRobotRelative,
+            HolonomicPathFollowerConfig(
+                PIDConstants(
+                    PathPlannerConstants.kTranslationP,
+                    PathPlannerConstants.kTranslationI,
+                    PathPlannerConstants.kTranslationD,
+                ),
+                PIDConstants(
+                    PathPlannerConstants.kRotationP,
+                    PathPlannerConstants.kRotationI,
+                    PathPlannerConstants.kRotationD,
+                ),
+                DriveConstants.kMaxSpeedMetersPerSecond,
+                # Drive base radius = distance from robot center to furthest module
+                math.hypot(
+                    DriveConstants.kWheelBase / 2,
+                    DriveConstants.kTrackWidth / 2,
+                ),
+                ReplanningConfig(),
+            ),
+            # Mirror paths for Red alliance (field is symmetric)
+            lambda: (
+                wpilib.DriverStation.getAlliance()
+                == wpilib.DriverStation.Alliance.kRed
+            ),
+            self,  # this subsystem is required by all path-following commands
+        )
+        # ─────────────────────────────────────────────────────────────────────
 
     def periodic(self) -> None:
         # Update the odometry in the periodic block
@@ -88,6 +139,10 @@ class DriveSubsystem(Subsystem):
                 self.rearRight.getPosition(),
             ),
         )
+        # ─── ADDED: Phase 2 — fuse Limelight pose estimate when available ────
+        if self._limelight is not None:
+            self._limelight.updateOdometry(self)
+        # ─────────────────────────────────────────────────────────────────────
 
     def getPose(self) -> Pose2d:
         """Returns the currently-estimated pose of the robot.
@@ -120,6 +175,9 @@ class DriveSubsystem(Subsystem):
         rot: float,
         fieldRelative: bool,
         rateLimit: bool,
+        # ─── ADDED: Phase 1 — diamond drive mode ─────────────────────────────
+        diamondMode: bool = False,
+        # ─────────────────────────────────────────────────────────────────────
     ) -> None:
         """Method to drive the robot using joystick info.
 
@@ -129,6 +187,8 @@ class DriveSubsystem(Subsystem):
         :param fieldRelative: Whether the provided x and y speeds are relative to the
                               field.
         :param rateLimit:     Whether to enable rate limiting for smoother control.
+        :param diamondMode:   When True, rotates the drive reference frame 45 deg so
+                              the front-right corner leads (for crossing the bump).
         """
 
         xSpeedCommanded = xSpeed
@@ -202,12 +262,18 @@ class DriveSubsystem(Subsystem):
         ySpeedDelivered = ySpeedCommanded * DriveConstants.kMaxSpeedMetersPerSecond
         rotDelivered = self.currentRotation * DriveConstants.kMaxAngularSpeed
 
+        # ─── ADDED: Phase 1 — diamond mode offsets heading 45° so FR corner leads
+        headingDeg = self.gyro.getAngle()
+        if diamondMode:
+            headingDeg += 45.0
+        # ─────────────────────────────────────────────────────────────────────
+
         swerveModuleStates = DriveConstants.kDriveKinematics.toSwerveModuleStates(
             ChassisSpeeds.fromFieldRelativeSpeeds(
                 xSpeedDelivered,
                 ySpeedDelivered,
                 rotDelivered,
-                Rotation2d.fromDegrees(self.gyro.getAngle()),
+                Rotation2d.fromDegrees(headingDeg),
             )
             if fieldRelative
             else ChassisSpeeds(xSpeedDelivered, ySpeedDelivered, rotDelivered)
@@ -271,3 +337,50 @@ class DriveSubsystem(Subsystem):
         :returns: The turn rate of the robot, in degrees per second
         """
         return self.gyro.getRate() * (-1.0 if DriveConstants.kGyroReversed else 1.0)
+
+    # ─── ADDED: Phase 2 — PathPlanner and vision methods ─────────────────────
+
+    def getChassisSpeeds(self) -> ChassisSpeeds:
+        """Returns current robot-relative chassis speeds (required by PathPlanner)."""
+        return DriveConstants.kDriveKinematics.toChassisSpeeds(
+            self.frontLeft.getState(),
+            self.frontRight.getState(),
+            self.rearLeft.getState(),
+            self.rearRight.getState(),
+        )
+
+    def driveRobotRelative(self, speeds: ChassisSpeeds) -> None:
+        """Drive using robot-relative ChassisSpeeds (called by PathPlanner during paths)."""
+        swerveModuleStates = DriveConstants.kDriveKinematics.toSwerveModuleStates(speeds)
+        fl, fr, rl, rr = SwerveDrive4Kinematics.desaturateWheelSpeeds(
+            swerveModuleStates, DriveConstants.kMaxSpeedMetersPerSecond
+        )
+        self.frontLeft.setDesiredState(fl)
+        self.frontRight.setDesiredState(fr)
+        self.rearLeft.setDesiredState(rl)
+        self.rearRight.setDesiredState(rr)
+
+    def addVisionMeasurement(self, visionPose: Pose2d, timestamp: float) -> None:
+        """Add a Limelight pose measurement to the pose estimator.
+
+        :param visionPose: Field-relative pose from Limelight botpose_wpiblue.
+        :param timestamp:  FPGA timestamp (seconds) when the image was captured.
+        """
+        import numpy as np
+        from constants import LimelightConstants
+        stdDevs = (
+            LimelightConstants.kVisionStdDevX,
+            LimelightConstants.kVisionStdDevY,
+            LimelightConstants.kVisionStdDevTheta,
+        )
+        self.odometry.addVisionMeasurement(visionPose, timestamp, stdDevs)
+
+    def setLimelightSubsystem(self, limelight) -> None:
+        """Late-bind the Limelight subsystem for vision fusion.
+
+        Called from RobotContainer after both subsystems are constructed.
+        Avoids a circular import between DriveSubsystem and LimelightSubsystem.
+        """
+        self._limelight = limelight
+
+    # ─────────────────────────────────────────────────────────────────────────

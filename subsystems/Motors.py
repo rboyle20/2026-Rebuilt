@@ -1,13 +1,13 @@
 import rev
 import commands2
-from constants import DriveConstants
+from constants import DriveConstants, ArmConstants
 
 
 class Intake(commands2.Subsystem):
     def __init__(self):
         super().__init__()
         self.setName("Intake")
-	
+
         self.Bed = rev.SparkMax(
             DriveConstants.Bedrollers, rev.SparkLowLevel.MotorType.kBrushless
         )
@@ -22,8 +22,12 @@ class Intake(commands2.Subsystem):
         )
 
         self.ArmEncoder = self.Arm.getEncoder()
-        self.ArmMaxPos =-0.2 # how far up. Add a little so it will hit the frame less.
-        self.ArmMinPos =-30  # how far down
+        # ─── ADDED: Phase 1 — use ArmConstants for soft limits ───────────────
+        # kStowedPosition is the upper (stow) soft limit.
+        # kDeployedPosition is the lower (deploy) soft limit. TUNE ON ROBOT.
+        self.ArmMaxPos = ArmConstants.kStowedPosition
+        self.ArmMinPos = ArmConstants.kDeployedPosition
+        # ─────────────────────────────────────────────────────────────────────
 
 
     def startArm(self, speed: float):
@@ -55,4 +59,28 @@ class Intake(commands2.Subsystem):
         self.Index.set(speed)
     def stopIndex(self):
         self.Index.set(0)
+
+    # ─── ADDED: Phase 1 — position-based arm control ─────────────────────────
+    def deployArm(self) -> None:
+        """Run arm toward deployed (down) position; stops at soft limit."""
+        self.startArm(-ArmConstants.kMoveSpeed)
+
+    def stowArm(self) -> None:
+        """Run arm toward stowed (up) position; stops at soft limit."""
+        self.startArm(ArmConstants.kMoveSpeed)
+
+    def isArmStowed(self) -> bool:
+        """True when arm has reached the stowed position."""
+        return self.ArmEncoder.getPosition() >= self.ArmMaxPos - ArmConstants.kPositionTolerance
+
+    def isArmDeployed(self) -> bool:
+        """True when arm has reached the deployed position."""
+        return self.ArmEncoder.getPosition() <= self.ArmMinPos + ArmConstants.kPositionTolerance
+
+    def resetArmEncoder(self) -> None:
+        """Zero the arm encoder at its current position (called on Start button)."""
+        self.ArmEncoder.setPosition(0)
+        self.ArmMaxPos = ArmConstants.kStowedPosition
+        self.ArmMinPos = ArmConstants.kDeployedPosition
+    # ─────────────────────────────────────────────────────────────────────────
 

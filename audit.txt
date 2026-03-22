@@ -1,0 +1,446 @@
+================================================================================
+  ROBOT CODE AUDIT — 2026 Rebuilt (Team 6098)
+  Branch: 2026-Reefscape-Nathan
+  Date: 2026-03-22
+================================================================================
+
+This document summarizes all code changes made in this session and lists what
+still needs to be done before competition. Share with the full team.
+
+The original code is preserved in git history:
+  git log        — see all commits
+  git diff main  — see every line changed on this branch
+
+
+================================================================================
+  PHASE 1 — BASIC FUNCTIONALITY COMPLETED
+================================================================================
+
+OVERVIEW
+--------
+The original code had the robot driving and mechanisms moving, but the control
+scheme was incomplete, the shooter motors ran in the same direction (wrong), the
+arm only had manual speed control (no position-based deploy/stow), and the turret
+subsystem had a Python bug that made its limit-checking method unreachable.
+Phase 1 fixes all of this.
+
+--------------------------------------------------------------------------------
+FILE: constants.py
+--------------------------------------------------------------------------------
+ADDED: ArmConstants class
+  - kGearRatio         = 60/18 (arm pulley ratio)
+  - kStowedPosition    = -0.2  (motor rotations; upper soft limit)
+  - kDeployedPosition  = -30.0 (motor rotations; *** TUNE ON ROBOT ***)
+  - kPositionTolerance = 0.5   (rotations)
+  - kMoveSpeed         = 0.3   (fractional motor output)
+
+ADDED: TurretConstants class
+  - kGearRatio      = 200/20 (10:1 turret gear ratio)
+  - kCenterPosition = 0.0
+  - kMaxPosition    = 2.5    (+90 degrees; *** TUNE ON ROBOT ***)
+  - kMinPosition    = -2.5   (-90 degrees; *** TUNE ON ROBOT ***)
+  - kAimKp          = 0.02   (Limelight proportional gain, used in Phase 2)
+
+ADDED: ShooterConstants class
+  - kSpinUpTime = 1.0  (seconds before indexer engages when shooting)
+
+ADDED: OIExtendedConstants class
+  - kDpadRotationSpeed = 0.4  (D-pad rotation output; adjust for feel)
+
+--------------------------------------------------------------------------------
+FILE: subsystems/Motors.py  (Intake subsystem)
+--------------------------------------------------------------------------------
+ADDED: deployArm()
+  - Runs arm motor in deploy direction using ArmConstants.kMoveSpeed
+  - Calls existing startArm() which enforces soft limits automatically
+
+ADDED: stowArm()
+  - Runs arm motor in stow direction
+  - Used by onFalse trigger when left trigger is released
+
+ADDED: isArmStowed() / isArmDeployed()
+  - Returns True when encoder is within kPositionTolerance of the limit
+  - Used by the stow command to know when to stop
+
+ADDED: resetArmEncoder()
+  - Zeroes encoder at current position
+  - Called when driver presses Start button
+
+CHANGED: ArmMaxPos / ArmMinPos now pull from ArmConstants instead of
+  hardcoded values, so tuning only requires editing constants.py.
+
+--------------------------------------------------------------------------------
+FILE: subsystems/TurretTurn.py
+--------------------------------------------------------------------------------
+FIXED BUG: The original method was named "def Turret(self, speed)" which
+  shadowed the instance attribute "self.Turret" (the SparkMax motor).
+  Python never let the method be called; it was dead code.
+  Renamed to moveTurret(speed) — all robotcontainer references updated.
+
+ADDED: moveTurret(speed)
+  - Enforces soft limits using TurretConstants.kMaxPosition / kMinPosition
+  - Replaces direct self.Aiming.Turret.set() calls in robotcontainer
+
+ADDED: stopTurret()
+  - Sets motor output to 0
+
+ADDED: getPosition()
+  - Returns current motor shaft position in rotations
+
+ADDED: resetEncoder()
+  - Zeroes encoder at current position (called on Start button)
+
+CHANGED: Soft limits now use TurretConstants (were hardcoded as 0.1 / -0.3,
+  which were placeholder values too small for the actual 10:1 gear ratio).
+  New limits: +2.5 / -2.5 motor rotations = ±90 degrees turret travel.
+
+--------------------------------------------------------------------------------
+FILE: subsystems/TurretShoot.py
+--------------------------------------------------------------------------------
+FIXED BUG: Both shooter motors were set to the same speed. The two Neo v1s
+  face each other and must spin in opposite directions to grip and launch balls.
+  Shoot2 is now configured as inverted at startup.
+
+  NOTE: If balls shoot backward, flip which motor is inverted.
+
+--------------------------------------------------------------------------------
+FILE: subsystems/drivesubsystem.py
+--------------------------------------------------------------------------------
+ADDED: diamondMode parameter to drive()
+  - When True, adds 45 degrees to the heading used for field-relative calculation
+  - This makes the front-right corner the effective "nose" of the robot
+  - Used for driving over the bump field element
+
+--------------------------------------------------------------------------------
+FILE: robotcontainer.py
+--------------------------------------------------------------------------------
+REWRITTEN: configureButtonBindings() — full new control scheme:
+
+  LEFT STICK XY       → swerve drive translation (unchanged)
+  LEFT STICK CLICK    → toggle field-oriented mode (was not implemented)
+  D-PAD LEFT/RIGHT    → swerve rotation (was D-pad up/down for arm — changed)
+  X BUTTON            → toggle diamond drive mode (was not implemented)
+
+  LEFT TRIGGER (hold) → deploy arm to intake position + spin intake roller
+  LEFT TRIGGER (release) → stow arm back to starting position + stop roller
+    (stow runs as a separate command until isArmStowed() returns true)
+
+  B BUTTON (toggle)   → bed rollers on/off at 0.5 speed
+    (uses toggleOnTrue — press once to start, press again to stop)
+
+  RIGHT TRIGGER (hold) → timed shooter sequence:
+    Step 1: spin up shooter motors for kSpinUpTime (1 second)
+    Step 2: start indexer motor; shooter + indexer run until trigger released
+    (Phase 2: shooter speed is distance-adjusted via Limelight RPM table)
+
+  RIGHT BUMPER (hold) → turret right
+    (Phase 2: auto-aims to hub via Limelight tx when target visible)
+  LEFT BUMPER (hold)  → turret left (manual only)
+
+  START BUTTON        → zero arm and turret encoders at current position
+    Use this if the robot powers on with mechanisms not in starting config.
+
+ADDED: getAutonomousCommand()
+  - Phase 1: returns None (no auto)
+  - Phase 2: returns selected PathPlanner routine from SmartDashboard chooser
+
+
+================================================================================
+  PHASE 2 — LIMELIGHT 3G + PATHPLANNER ADDED
+================================================================================
+
+OVERVIEW
+--------
+Phase 2 adds vision-assisted shooting and fully autonomous operation.
+The Limelight 3G (fixed mount on chassis) handles:
+  - AprilTag-based field localization fused into drive odometry
+  - Hub targeting for turret auto-aim
+  - Distance calculation for shooter RPM scaling
+  - Ball/game-piece detection for autonomous collection
+
+PathPlanner handles:
+  - GUI-created path following during autonomous
+  - Named command hooks ("Shoot", "LLCollect", etc.)
+  - SmartDashboard auto routine selector
+
+--------------------------------------------------------------------------------
+FILE: pyproject.toml
+--------------------------------------------------------------------------------
+ADDED: "robotpy-pathplannerlib" to requires list.
+  Run "robotpy sync" on the driver station PC (connected to robot) to install.
+
+--------------------------------------------------------------------------------
+FILE: constants.py
+--------------------------------------------------------------------------------
+ADDED: LimelightConstants class
+  - kCameraName           = "limelight"   (must match Limelight web UI name)
+  - kCameraHeightMeters   = 0.5           (*** MEASURE AND TUNE ***)
+  - kCameraPitchRadians   = 0.0           (*** MEASURE AND TUNE ***)
+  - kTargetHeightMeters   = 2.49          (hub target height; verify for 2026 field)
+  - kVisionStdDevX/Y      = 0.5           (pose estimator trust; lower = more trust)
+  - kVisionStdDevTheta    = 999.0         (high = ignore vision heading)
+  - kAprilTagPipeline     = 0             (Limelight pipeline index)
+  - kBallDetectorPipeline = 1             (Limelight pipeline index)
+  - kShooterRPMTable      = {             (distance meters → RPM; *** TUNE ON ROBOT ***)
+        2.0: 2800,
+        3.0: 3300,
+        4.0: 3800,
+        5.0: 4300,
+        6.0: 4800,
+    }
+
+ADDED: PathPlannerConstants class
+  - kTranslationP/I/D  = 5.0/0/0  (translation PID; *** TUNE ON ROBOT ***)
+  - kRotationP/I/D     = 5.0/0/0  (rotation PID; *** TUNE ON ROBOT ***)
+  - kAutoShootTimeDefault  = 3.0  (seconds; overridable from SmartDashboard)
+  - kAutoCollectTimeDefault= 4.0  (seconds; overridable from SmartDashboard)
+
+--------------------------------------------------------------------------------
+FILE: subsystems/limelight.py  [NEW FILE]
+--------------------------------------------------------------------------------
+Full Limelight 3G subsystem using NetworkTables (ntcore).
+
+Key methods:
+  getTX()                  → horizontal angle to target (degrees)
+  getTY()                  → vertical angle to target (degrees)
+  hasTarget()              → True when Limelight sees a valid target
+  getTA()                  → target area % (useful for proximity check)
+  getBotPoseEstimate()     → (Pose2d, timestamp) from botpose_wpiblue, or None
+  getDistanceToTarget()    → meters to hub using ty + camera geometry
+  getShooterRPM()          → interpolated RPM from kShooterRPMTable
+  getTurretAdjustment()    → tx value (multiply by kAimKp for motor output)
+  setPipeline(index)       → switch Limelight pipeline
+  useAprilTagPipeline()    → switch to pipeline 0
+  useBallDetectorPipeline()→ switch to pipeline 1
+  updateOdometry(drive)    → fuse pose estimate into DriveSubsystem
+  periodic()               → posts LL/tx, LL/ty, LL/hasTarget, LL/distance_m,
+                              LL/shooterRPM to SmartDashboard each loop
+
+--------------------------------------------------------------------------------
+FILE: subsystems/drivesubsystem.py
+--------------------------------------------------------------------------------
+CHANGED: SwerveDrive4Odometry → SwerveDrive4PoseEstimator
+  - Identical API (update/getPose/resetPosition all unchanged)
+  - Adds support for addVisionMeasurement() for Limelight pose fusion
+
+ADDED: getChassisSpeeds()
+  - Returns current robot-relative ChassisSpeeds
+  - Required by PathPlanner's AutoBuilder
+
+ADDED: driveRobotRelative(speeds)
+  - Accepts a ChassisSpeeds object and drives the swerve modules directly
+  - Called by PathPlanner during path following
+
+ADDED: addVisionMeasurement(pose, timestamp)
+  - Passes a Limelight pose estimate to the SwerveDrive4PoseEstimator
+  - Uses standard deviations from LimelightConstants
+
+ADDED: setLimelightSubsystem(limelight)
+  - Late-binds the LimelightSubsystem reference to avoid circular imports
+  - Called from RobotContainer after both subsystems are constructed
+
+ADDED: AutoBuilder.configureHolonomic() at end of __init__()
+  - Registers getPose, resetOdometry, getChassisSpeeds, driveRobotRelative
+  - Sets alliance-flip lambda for Red alliance path mirroring
+  - Drive base radius calculated from kWheelBase / kTrackWidth (~0.475m)
+
+ADDED: in periodic() — calls limelight.updateOdometry(self) each loop
+
+--------------------------------------------------------------------------------
+FILE: robotcontainer.py
+--------------------------------------------------------------------------------
+ADDED: LimelightSubsystem instantiation
+ADDED: robotDrive.setLimelightSubsystem() to wire vision fusion
+
+ADDED: SmartDashboard seeds for adjustable auto timers:
+  "Auto/ShootTime"   — edit from dashboard during match, no redeploy needed
+  "Auto/CollectTime" — same
+
+ADDED: NamedCommands registered for PathPlanner GUI:
+  "StartIntake"  — startIntake(0.7)
+  "StopIntake"   — stopIntake()
+  "StartShooter" — startShoot(1.0)
+  "StopShooter"  — stopShoot() + stopIndex()
+  "Shoot"        — full timed sequence (spin-up + indexer)
+  "StartBed"     — startBed(0.5)
+  "StopBed"      — stopBed()
+  "LLCollect"    — Limelight-guided ball collection (see below)
+
+ADDED: AutoBuilder.buildAutoChooser() → SmartDashboard "Auto Mode" selector
+ADDED: getAutonomousCommand() → returns chooser selection
+
+UPDATED: Right bumper now uses Limelight auto-aim when target visible
+UPDATED: Shooter command uses distance-based RPM from Limelight when on target
+
+--------------------------------------------------------------------------------
+FILE: commands/llcollect.py  [NEW FILE]
+--------------------------------------------------------------------------------
+Limelight-guided ball collection command for autonomous.
+
+initialize():
+  - Switches Limelight to ball-detection pipeline (Pipeline 1)
+  - Reads "Auto/CollectTime" from SmartDashboard
+  - Starts intake roller + bed motors immediately
+
+execute():
+  - If ball detected: drives forward + steers toward ball using tx
+  - If no ball: drives slowly forward to search
+
+end():
+  - Stops drive, intake, and bed
+  - Switches Limelight back to AprilTag pipeline (Pipeline 0)
+
+isFinished():
+  - Returns True after "Auto/CollectTime" seconds
+
+--------------------------------------------------------------------------------
+FILE: deploy/pathplanner/autos/ThreePosAuto.auto  [NEW FILE]
+--------------------------------------------------------------------------------
+Skeleton autonomous routine. Edit using PathPlanner GUI.
+
+Current sequence:
+  1. Follow path "ToShoot1"
+  2. Run "Shoot" command
+  3. Follow path "ToCollect"
+  4. Run "LLCollect" command
+  5. Follow path "ToShoot1" (return)
+  6. Run "Shoot" command
+
+See deploy/pathplanner/autos/README.txt for setup instructions.
+
+
+================================================================================
+  WHAT STILL NEEDS TO BE DONE — ACTION ITEMS FOR THE TEAM
+================================================================================
+
+CRITICAL — must complete before autonomous works:
+------------------------------------------------------
+[ ] Create path files in PathPlanner GUI
+      Open PathPlanner, open the 2026-Rebuilt project folder.
+      Create and save:
+        deploy/pathplanner/paths/ToShoot1.path  — path to first shooting position
+        deploy/pathplanner/paths/ToCollect.path — path to ball collection zone
+      Set waypoints to actual field coordinates for your alliance.
+      Expand ThreePosAuto.auto to include all three shooting positions if time allows.
+
+[ ] Install robotpy-pathplannerlib on the RoboRIO
+      Connect driver station laptop to robot (or use USB).
+      Run: robotpy sync
+      This reads pyproject.toml and installs the new package.
+
+CRITICAL — must tune on the physical robot:
+------------------------------------------------------
+[ ] ArmConstants.kDeployedPosition (constants.py, line ~149)
+      Currently set to -30.0 motor rotations (placeholder).
+      Power on robot with arm in start position, deploy arm fully by hand,
+      read ArmEncoder.getPosition() from SmartDashboard, set that value.
+
+[ ] TurretConstants.kMaxPosition / kMinPosition (constants.py, line ~157)
+      Currently ±2.5 motor rotations (calculated from gear ratio).
+      Rotate turret to each physical hard stop, read position, set limits
+      slightly inside the hard stop to prevent banging.
+
+[ ] LimelightConstants.kCameraHeightMeters (constants.py, line ~175)
+      Measure the height of the Limelight lens above the floor in meters.
+
+[ ] LimelightConstants.kCameraPitchRadians (constants.py, line ~176)
+      Measure the camera's upward tilt angle in radians.
+      (Angle in degrees × π / 180 = radians)
+
+[ ] LimelightConstants.kTargetHeightMeters (constants.py, line ~177)
+      Verify the hub target center height for the 2026 game field.
+      Currently set to 2.49m — confirm with field drawings.
+
+IMPORTANT — tune for performance:
+------------------------------------------------------
+[ ] LimelightConstants.kShooterRPMTable (constants.py, lines ~183-190)
+      Stand at measured distances (2m, 3m, 4m, 5m, 6m) from the hub.
+      For each distance, increase shooter speed until shots are consistent.
+      Record the RPM (read from SmartDashboard) and update the table.
+
+[ ] PathPlannerConstants.kTranslationP / kRotationP (constants.py, ~line 196)
+      Default P=5.0 for both. Run a simple path and observe if robot:
+        - Overshoots or oscillates → lower P
+        - Undershoots or is sluggish → raise P
+
+[ ] TurretConstants.kAimKp (constants.py, line ~161)
+      Currently 0.02. Hold right bumper while pointing at hub.
+      If turret oscillates: lower this value.
+      If turret is slow to respond: raise this value.
+
+[ ] OIExtendedConstants.kDpadRotationSpeed (constants.py, line ~165)
+      Currently 0.4. Adjust to driver preference (how fast D-pad rotates).
+
+LIMELIGHT CONFIGURATION:
+------------------------------------------------------
+[ ] Set up Limelight pipelines in the Limelight web UI (http://limelight.local:5801)
+      Pipeline 0: AprilTag detection (3D mode, blue alliance origin)
+      Pipeline 1: Ball/game-piece detector (Neural or color thresholding)
+      Verify the table name matches LimelightConstants.kCameraName ("limelight")
+
+[ ] Verify botpose_wpiblue is enabled in Limelight web UI for Pipeline 0
+
+[ ] If Limelight table name is different (e.g. "limelight-front"):
+      Update LimelightConstants.kCameraName in constants.py
+
+CONTROLLER / DRIVER NOTES:
+------------------------------------------------------
+[ ] Verify arm deploy direction — if intake arm goes the wrong way when
+    left trigger is pressed, negate kMoveSpeed in ArmConstants or flip
+    the motor inversion in Motors.py
+
+[ ] Verify turret direction — if right bumper turns left and left bumper
+    turns right, flip the sign on the moveTurret() calls in robotcontainer.py
+
+[ ] Verify shooter direction — if balls shoot backward, swap which
+    Shoot motor has inverted = True in TurretShoot.py
+
+[ ] Test diamond drive mode (X button) and confirm FR corner leads.
+    If the wrong corner leads, change the 45.0 offset in drivesubsystem.py
+    (line: "headingDeg += 45.0") to -45.0, 135.0, or -135.0.
+
+[ ] Auto/ShootTime and Auto/CollectTime are adjustable from SmartDashboard.
+    No redeployment needed. Set before each match based on field conditions.
+
+OPTIONAL ENHANCEMENTS (if time allows):
+------------------------------------------------------
+[ ] B button hold for reverse bed:
+      Currently B toggles bed on/off. The goals.txt mentioned holding B
+      for reverse as optional. Add a second binding on another button, or
+      use a modifier combo. Currently not implemented.
+
+[ ] Limelight-while-moving shooting:
+      Right bumper auto-aim works while the robot moves.
+      The shooter RPM table assumes the robot is stationary.
+      For accurate moving shots, a lead angle calculation would be needed.
+
+[ ] Third shooting position in autonomous:
+      ThreePosAuto.auto only has two shoot phases. Add a third by creating
+      ToShoot2.path and extending the auto sequence in PathPlanner GUI.
+
+[ ] Simulation testing:
+      Run "robotpy sim" on a PC with the robot code to verify logic before
+      taking the robot to the field.
+
+
+================================================================================
+  QUICK REFERENCE — WHERE THINGS LIVE
+================================================================================
+
+All tunable numbers:         constants.py
+Drive subsystem:             subsystems/drivesubsystem.py
+Swerve module (one wheel):   subsystems/maxswervemodule.py
+Intake/arm/bed/index:        subsystems/Motors.py
+Turret rotation:             subsystems/TurretTurn.py
+Shooter flywheels:           subsystems/TurretShoot.py
+Limelight vision:            subsystems/limelight.py         [NEW - Phase 2]
+LL-guided collection:        commands/llcollect.py           [NEW - Phase 2]
+Button bindings / commands:  robotcontainer.py
+Main robot class:            robot.py
+PathPlanner auto files:      deploy/pathplanner/autos/
+PathPlanner path files:      deploy/pathplanner/paths/
+
+
+================================================================================
+  END OF AUDIT
+================================================================================

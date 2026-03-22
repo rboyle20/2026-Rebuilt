@@ -1,0 +1,27 @@
+Here is a more detailed prompt:
+ 
+Here is how we will use path planer:
+ 
+We want to be able to drive to three set locations during auton and shoot from there at the hub for a period of time set in any easy to change place in the code (so we can fine tune on the fly). After we shoot, we will use Limelight to drive to collect additional balls for as similarly adjustable amount of time heading back to  known location to shoot what we have collected at the hub.
+ 
+During teleop, we want to be able to use Limelight to find the range and vector to the hub to adjust the aim of our turret and the power to shoot from any location in our zone.I deally we’d like to do this while moving, but a fall back would be to shoot while the robot is stopped.
+ 
+To help with your work, here is some background about the code you have:
+
+We are a FIRST FRC team running RoboPy (Python). Our 2026 Rebuilt Competition robot has the following features:
+
+Drive: Rev Robotics MaxSwerve with Neo Vortex motors for drive and Neo 550s for steer. The Vortex are run by SparkFLEX encoders. The 550s by SparkMax.
+
+Intake System: An arm rotates from the back of the robot with a rotating cylinder on it. The rotation is between 45 and 50 degrees and is driven by a Neo v1 motor with a Rev Through Bore encoder to track the position. The motor driving the rotation has the through bore encoder on its shaft along with a 18 tooth pully that drives the arm through a 60 tooth pulley. The Rotating cylinder at the end of the intake arm is driven by a Neo v1. Both of these use SparkMAX motor controllers.
+
+Bed System: The intake system feeds "fuel" (the field element for 2026) into a bin with a set of rotating cylinders as a floor and a pair of shafts with mecanum wheels that vector fuel into the next stage. These are all driven together with a Neo v1 on a SparkMAX controller.
+
+Shooting System: The shooter has a index system that feeds the flywheel equipped shooter rollers. The shooter is on a turret. The index system is driven by a Neo v1 with SparkMAX controller. The shooter is driven by two Neo v1s that must rotate in opposite directions. They are each controlled by SparkMAX controllers. The turret has a range of motion of 180 degress. Its loaction is tracked by a REV through bore rotation sensor that rotates in sync with the turrett drive motor which has a 20 tooth gear on it that drives a 200 tooth gear that turns with the turret.
+
+The robot will be controlled with a XBOX 360 USB control pad. The left joystick will control the swerve drive steering. Clicking it will switch in and out of field oriented mode. The D-pad left and right will control the swerve drive rotation. Clicking the X button will switch it in and out of "diamond" drive mode where one corner of the robot (and one drive wheel) is the front rather than two drive wheels being the front. This is to make it easy to drive across the bump field element. The Left trigger will control the intake. Pressing it will fully deploy the intake and spin up the intake roller (cylinder). The roller will keep spinning and the intake will stay down until the trigger is released. When released, the intake arm will rotate to its stowed position and the roller will stop. Button B will control the bed rollers. Click once for on and once for off. If possible, pressing and holding B will cause the bed rollers to run in reverse. The right trigger will control the shooter. When pulled, it will spin up the shooter motors for 1 second and then start the indexer motor. They will all run until the trigger is released.
+ 
+The starting config will have the turret pointe straight ahead (so it will be able to move 90 degrees left ot right from that position) and the intake will be fully retracted. If we need to set a starting position for the encoders, assume the arm and turret will be in these locations when the code start, but also set them to zero for their current locations when you hit the start button on the controller. This will let the code be ready to go when we turn the robot on with the arm and turret in the start position, but also allow us to correct that if need be after the code starts.
+
+The code you have starts all of the abilities described above, but not everything has been implemented.
+
+Please prepare a version that fully implements the basic functions.  Then, prepare a version that adds the pathplanner and limelight functions.

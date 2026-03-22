@@ -141,3 +141,86 @@ class AutoConstants:
     kMaxAccelerationMetersPerSecondSquared = 3
     kMaxAngularSpeedRadiansPerSecond = math.pi
     kMaxAngularSpeedRadiansPerSecondSquared = math.pi
+
+
+# ─── ADDED: Phase 1 — Mechanism constants ─────────────────────────────────────
+
+class ArmConstants:
+    # Gear ratio: 18-tooth motor pulley -> 60-tooth arm pulley
+    kGearRatio = 60.0 / 18.0
+    # Encoder positions use the NEO built-in hall-effect encoder (motor rotations).
+    # Robot powers on with arm fully stowed; encoder reads ~0.
+    # Deploying moves in the negative direction.
+    # *** Tune kDeployedPosition on the robot before competition. ***
+    kStowedPosition = -0.2      # upper soft limit (slightly above 0 for tolerance)
+    kDeployedPosition = -30.0   # lower soft limit — fully deployed; TUNE ON ROBOT
+    kPositionTolerance = 0.5    # rotations — "close enough" to consider at position
+    kMoveSpeed = 0.3            # fractional motor output for arm movement
+
+class TurretConstants:
+    # Gear ratio: 20-tooth motor gear -> 200-tooth turret ring gear = 10:1
+    # Encoder is the NEO built-in hall-effect encoder on the motor shaft.
+    # Robot powers on with turret centered (straight ahead); encoder reads ~0.
+    # +90 deg turret = +2.5 motor rotations; -90 deg turret = -2.5 motor rotations.
+    # *** Tune kMaxPosition / kMinPosition on the robot before competition. ***
+    kCenterPosition = 0.0
+    kMaxPosition = 2.5          # +90 degrees; TUNE ON ROBOT
+    kMinPosition = -2.5         # -90 degrees; TUNE ON ROBOT
+    kPositionTolerance = 0.05   # rotations
+    kAimKp = 0.02               # proportional gain for Limelight auto-aim (Phase 2)
+
+class ShooterConstants:
+    kSpinUpTime = 1.0           # seconds to spin up before indexer starts
+
+class OIExtendedConstants:
+    kDpadRotationSpeed = 0.4    # fractional output for D-pad rotation
+
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+# ─── ADDED: Phase 2 — Limelight and PathPlanner constants ─────────────────────
+
+class LimelightConstants:
+    kCameraName = "limelight"       # must match table name in Limelight web UI
+
+    # Camera geometry — tune these on the robot
+    kCameraHeightMeters = 0.5       # height of camera lens above floor (meters)
+    kCameraPitchRadians = 0.0       # camera tilt upward from horizontal (radians)
+    kTargetHeightMeters = 2.49      # height of hub target center above floor (meters)
+
+    # Pose estimator trust weights for Limelight measurements.
+    # Higher value = less trust. Set kVisionStdDevTheta high to ignore vision heading.
+    kVisionStdDevX = 0.5            # meters
+    kVisionStdDevY = 0.5            # meters
+    kVisionStdDevTheta = 999.0      # radians
+
+    # Pipeline indices configured in Limelight web UI
+    kAprilTagPipeline = 0
+    kBallDetectorPipeline = 1
+
+    # Distance (meters) -> required shooter RPM lookup table.
+    # Code interpolates linearly between entries. TUNE ON ROBOT.
+    kShooterRPMTable = {
+        2.0: 2800,
+        3.0: 3300,
+        4.0: 3800,
+        5.0: 4300,
+        6.0: 4800,
+    }
+
+
+class PathPlannerConstants:
+    # PID gains for PathPlanner holonomic path controller. TUNE ON ROBOT.
+    kTranslationP = 5.0
+    kTranslationI = 0.0
+    kTranslationD = 0.0
+    kRotationP = 5.0
+    kRotationI = 0.0
+    kRotationD = 0.0
+
+    # Default autonomous timing (seconds).
+    # These seed SmartDashboard entries; adjust from dashboard without redeploying.
+    kAutoShootTimeDefault = 3.0
+    kAutoCollectTimeDefault = 4.0
+
+# ──────────────────────────────────────────────────────────────────────────────
